@@ -110,6 +110,32 @@ button svg{display:block;width:100%;pointer-events:none}
 @media(max-height:520px) and (max-width:520px){
  #page{width:94%;height:calc(100% - 68px);margin-top:44px}#tools{top:2px}
 }
+/* Portrait preview uses one scale for the entire sheet, including the ink,
+   floral edging, margins and line breaks. A tap switches to reflowed text. */
+#letter.portrait{grid-template:100% / 100%;overflow:hidden}
+#letter.portrait #page{transform-origin:center}
+#letter.portrait:not(.expanded) #page{
+  --paper-scale:var(--portrait-scale);
+  width:610px;height:840px;margin:0;border-radius:4px;--pad:60px;
+}
+#letter.portrait:not(.expanded) #page:before{inset:10px}
+#letter.portrait:not(.expanded) #page:after{inset:14px}
+#letter.portrait:not(.expanded) .corner{width:143px}
+#letter.portrait:not(.expanded) #scroll{
+  inset:53px 17px 43px;cursor:zoom-in;scrollbar-width:none;
+}
+#letter.portrait:not(.expanded) #scroll::-webkit-scrollbar{display:none}
+#letter.portrait:not(.expanded) #words{padding:28px 43px 38px;font-size:16.9px;line-height:1.93}
+#letter.portrait:not(.expanded) .greeting{font-size:44px}
+#letter.portrait:not(.expanded) .closing{font-size:34px}
+#letter.portrait:not(.expanded) #close{top:12px;right:13px}
+#letter.portrait:not(.expanded) #close:after{
+  content:"";position:absolute;top:-12px;right:-13px;
+  width:calc(44px / var(--portrait-scale));height:calc(44px / var(--portrait-scale));
+}
+#letter.portrait:not(.expanded) #cue{bottom:22px}
+#letter.portrait.expanded #scroll{cursor:zoom-out}
+#letter.portrait.expanded #words{font-size:max(1rem,16px)}
 @media(prefers-reduced-motion:reduce){
  *,*:after,*:before{animation:none!important;transition:none!important}#words .waiting{opacity:1;transform:none}
 }
@@ -1110,6 +1136,49 @@ function prepareGift($,quiet,wake){
   const smooth=(a,b,t)=>{const v=max(0,min(1,(t-a)/(b-a)));return v*v*(3-2*v)};
   let reading=false,opening=0,seen=false,observer,wasReady=false,needsReveal=false;
   let returning=false,animatedAt=-1;
+  let portrait=false,paperScale=1,zoomAnimation;
+  function readingSize(large){
+    modal.classList.toggle('expanded',large);
+    const action=large?'mengecilkan':'memperbesar';
+    scroll.setAttribute('aria-label',portrait?'Isi surat. Ketuk atau tekan Enter untuk '+action+' surat.':'Isi surat');
+  }
+  function fitPaper(){
+    const width=$('garden').clientWidth,height=$('garden').clientHeight;
+    portrait=width<=820&&height>=width;
+    // The reference shows a 610 by 840 sheet on a 980-unit canvas.
+    paperScale=portrait?width/980:1;
+    modal.style.setProperty('--portrait-scale',paperScale);
+    modal.classList.toggle('portrait',portrait);
+    readingSize(portrait&&modal.classList.contains('expanded'));
+    animatedAt=-1;
+  }
+  fitPaper();
+  window.addEventListener('resize',fitPaper);
+  function toggleSize(e){
+    if(!portrait||!reading||!modal.classList.contains('active')||e.target.closest('button,input'))return;
+    if(e.type==='click'&&window.getSelection()?.isCollapsed===false)return;
+    const before=page.getBoundingClientRect();
+    const top=scroll.scrollTop;
+    const end=top>0&&top+scroll.clientHeight>=scroll.scrollHeight-3;
+    const anchor=[...words.children].find(p=>p.offsetTop+p.offsetHeight>top);
+    const offset=anchor?(top-anchor.offsetTop)/max(1,anchor.offsetHeight):0;
+    readingSize(!modal.classList.contains('expanded'));
+    // Preserve the reader's place even when the paragraphs wrap differently.
+    if(end)scroll.scrollTop=scroll.scrollHeight;
+    else if(top<5)scroll.scrollTop=0;
+    else if(anchor)scroll.scrollTop=anchor.offsetTop+offset*anchor.offsetHeight;
+    more();
+    zoomAnimation?.cancel();
+    if(!quiet()&&page.animate){
+      const after=page.getBoundingClientRect();
+      zoomAnimation=page.animate([{scale:(before.width/after.width)+' '+(before.height/after.height)},{scale:'1 1'}],
+        {duration:310,easing:'cubic-bezier(.18,.74,.22,1)'});
+    }
+  }
+  page.addEventListener('click',toggleSize);
+  scroll.addEventListener('keydown',e=>{
+    if(portrait&&e.key==='Enter'&&!e.repeat&&e.target===scroll){e.preventDefault();toggleSize(e)}
+  });
   function more(){
     cue.classList.toggle('on',scroll.scrollHeight-scroll.scrollTop>scroll.clientHeight+9);
   }
@@ -1193,6 +1262,7 @@ function prepareGift($,quiet,wake){
   prepare();
   function open(){
     if(reading||envelope.disabled)return;
+    readingSize(false);
     reading=true;seen=false;needsReveal=true;
     envelope.disabled=true;envelope.setAttribute('aria-expanded','true');
     stage.inert=true;replay.hidden=true;station.classList.remove('hint');
@@ -1201,6 +1271,7 @@ function prepareGift($,quiet,wake){
   }
   function hide(){
     if(!reading)return;
+    zoomAnimation?.cancel();
     reading=false;returning=true;close.blur();
     observer?.disconnect();modal.classList.remove('active');
     envelope.setAttribute('aria-expanded','false');needsReveal=false;wake();
@@ -1230,7 +1301,7 @@ function prepareGift($,quiet,wake){
     animatedAt=p;
     const depth=smooth(0,.38,p),peel=smooth(.235,.412,p),fold=smooth(.365,.562,p);
     const lift=smooth(.515,.724,p),revealPage=smooth(.637,1,p);
-    stage.style.filter=depth>0?'blur('+(depth*6.6)+'px)':'';
+    stage.style.filter=depth>0?'blur('+(depth*6.6*paperScale)+'px)':'';
     veil.style.opacity=depth;station.style.pointerEvents=p>0?'none':'';
     wax.style.transform='translateY('+(-85*peel)+'%) scale('+(1+.39*peel)+') rotate('+(-16*peel)+'deg)';
     wax.style.opacity=1-smooth(.27,.409,p);
@@ -1241,7 +1312,7 @@ function prepareGift($,quiet,wake){
     modal.hidden=p<.63;
     if(!modal.hidden){
       page.style.opacity=smooth(.636,.77,p);
-      page.style.transform='translateY('+(1-revealPage)*8+'%) scale('+(.48+.52*revealPage)+','+(.32+.68*revealPage)+')';
+      page.style.transform='scale(var(--paper-scale,1)) translateY('+(1-revealPage)*8+'%) scale('+(.48+.52*revealPage)+','+(.32+.68*revealPage)+')';
       if(needsReveal){needsReveal=false;reveal()}
       if(reading&&p>=.91&&!modal.classList.contains('active')){
         modal.classList.add('active');close.focus({preventScroll:true});
